@@ -5,7 +5,6 @@ use crate::state::AppState;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
     Quit,
-    Focus,
     Continue,
 }
 
@@ -40,8 +39,6 @@ pub fn handle_event(event: &Event, state: &mut AppState) -> Action {
             state.select_by_index(n);
             Action::Continue
         }
-
-        (KeyCode::Enter, _) | (KeyCode::Char('s'), KeyModifiers::NONE) => Action::Focus,
 
         (KeyCode::Char('?'), _) => {
             state.show_help = !state.show_help;
@@ -143,15 +140,21 @@ mod tests {
     }
 
     #[test]
-    fn enter_returns_focus() {
+    fn enter_does_nothing() {
         let mut state = state_with_agents(1);
-        assert_eq!(handle_event(&key(KeyCode::Enter), &mut state), Action::Focus);
+        assert_eq!(
+            handle_event(&key(KeyCode::Enter), &mut state),
+            Action::Continue
+        );
     }
 
     #[test]
-    fn s_returns_focus() {
+    fn s_does_nothing() {
         let mut state = state_with_agents(1);
-        assert_eq!(handle_event(&key(KeyCode::Char('s')), &mut state), Action::Focus);
+        assert_eq!(
+            handle_event(&key(KeyCode::Char('s')), &mut state),
+            Action::Continue
+        );
     }
 
     #[test]

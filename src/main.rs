@@ -93,9 +93,7 @@ fn run_loop(
         if event::poll(POLL_INTERVAL)? {
             let ev = event::read()?;
             match event_handler::handle_event(&ev, &mut state) {
-                // The selection already follows focus, so confirming with Enter
-                // and quitting with q differ only in intent, not in effect.
-                Action::Quit | Action::Focus => break,
+                Action::Quit => break,
                 Action::Continue => {}
             }
         }
