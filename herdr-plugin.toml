@@ -11,5 +11,10 @@ command = ["cargo", "build", "--release"]
 [[panes]]
 id = "dashboard"
 title = "Agents Preview"
-placement = "zoomed"
+# Must be a popup: the dashboard moves herdr's focus as you select agents, and
+# only a session-modal popup keeps rendering and receiving input while that
+# happens. A zoomed pane would be pushed aside by the very focus it triggers.
+placement = "popup"
+width = "100%"
+height = "100%"
 command = ["sh", "-c", "${HERDR_PLUGIN_ROOT}/target/release/herdr-agents-preview"]

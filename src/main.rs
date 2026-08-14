@@ -43,6 +43,7 @@ fn run_loop(
 ) -> io::Result<()> {
     let own_pane_id = std::env::var("HERDR_PANE_ID").ok();
     let mut state = AppState::new();
+    let mut followed_pane: Option<String> = None;
     let mut last_sync = Instant::now()
         .checked_sub(Duration::from_secs(1))
         .unwrap();
@@ -77,18 +78,24 @@ fn run_loop(
             last_sync = Instant::now();
         }
 
+        // Mirror the selection onto herdr's own sidebar: it is still visible
+        // beside the popup, so it is what shows which agent is selected.
+        if let Some(pane_id) = state.selected_pane_id()
+            && followed_pane.as_deref() != Some(pane_id)
+        {
+            let pane_id = pane_id.to_owned();
+            herdr::focus_agent(herdr, &pane_id);
+            followed_pane = Some(pane_id);
+        }
+
         terminal.draw(|frame| ui::draw(frame, &state))?;
 
         if event::poll(POLL_INTERVAL)? {
             let ev = event::read()?;
             match event_handler::handle_event(&ev, &mut state) {
-                Action::Quit => break,
-                Action::Focus => {
-                    if let Some(agent) = state.selected_agent() {
-                        herdr::focus_agent(herdr, &agent.terminal_id);
-                    }
-                    break;
-                }
+                // The selection already follows focus, so confirming with Enter
+                // and quitting with q differ only in intent, not in effect.
+                Action::Quit | Action::Focus => break,
                 Action::Continue => {}
             }
         }

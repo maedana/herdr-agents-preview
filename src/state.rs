@@ -45,6 +45,7 @@ impl AppState {
 
     pub fn sync_agents(&mut self, infos: Vec<AgentInfo>, resolve_branch: &dyn Fn(&str) -> Option<String>) {
         let prev_terminal_id = self.selected_agent().map(|a| a.terminal_id.clone());
+        let is_initial = self.agents.is_empty();
 
         let mut new_agents: Vec<AgentEntry> = infos
             .into_iter()
@@ -87,12 +88,22 @@ impl AppState {
                 .iter()
                 .position(|a| a.terminal_id == prev_id)
                 .unwrap_or(0);
+        } else if is_initial {
+            // Start on whatever herdr already has focused, so the first focus
+            // follow-up is a no-op instead of yanking the user elsewhere.
+            if let Some(pos) = self.agents.iter().position(|a| a.focused) {
+                self.selected_index = pos;
+            }
         }
         self.clamp_selection();
     }
 
     pub fn selected_agent(&self) -> Option<&AgentEntry> {
         self.agents.get(self.selected_index)
+    }
+
+    pub fn selected_pane_id(&self) -> Option<&str> {
+        self.selected_agent().map(|a| a.pane_id.as_str())
     }
 
     pub fn select_next(&mut self) {
@@ -301,6 +312,67 @@ mod tests {
         state.select_prev();
         state.select_by_index(0);
         assert!(state.selected_agent().is_none());
+    }
+
+    #[test]
+    fn initial_sync_selects_focused_agent() {
+        let mut state = AppState::new();
+        let a = make_info("a", AgentStatus::Idle);
+        let mut b = make_info("b", AgentStatus::Idle);
+        b.focused = true;
+
+        state.sync_agents(vec![a, b], &|_| None);
+
+        assert_eq!(state.selected_index, 1);
+        assert_eq!(state.agents[state.selected_index].terminal_id, "b");
+    }
+
+    #[test]
+    fn initial_sync_without_focus_selects_first() {
+        let mut state = AppState::new();
+        state.sync_agents(
+            vec![
+                make_info("a", AgentStatus::Idle),
+                make_info("b", AgentStatus::Idle),
+            ],
+            &|_| None,
+        );
+
+        assert_eq!(state.selected_index, 0);
+    }
+
+    #[test]
+    fn later_sync_keeps_selection_when_focus_moves() {
+        let mut state = AppState::new();
+        let mut a = make_info("a", AgentStatus::Idle);
+        a.focused = true;
+        state.sync_agents(vec![a, make_info("b", AgentStatus::Idle)], &|_| None);
+        assert_eq!(state.selected_index, 0);
+
+        // focus moved to "b" outside of our control; selection must not jump.
+        let mut b = make_info("b", AgentStatus::Idle);
+        b.focused = true;
+        state.sync_agents(vec![make_info("a", AgentStatus::Idle), b], &|_| None);
+
+        assert_eq!(state.selected_index, 0);
+    }
+
+    #[test]
+    fn selected_pane_id_tracks_selection() {
+        let mut state = AppState::new();
+        assert_eq!(state.selected_pane_id(), None);
+
+        state.sync_agents(
+            vec![
+                make_info("a", AgentStatus::Idle),
+                make_info("b", AgentStatus::Idle),
+            ],
+            &|_| None,
+        );
+        assert_eq!(state.selected_pane_id(), Some("a:p1"));
+
+        state.select_next();
+        assert_eq!(state.selected_pane_id(), Some("b:p1"));
     }
 
     #[test]

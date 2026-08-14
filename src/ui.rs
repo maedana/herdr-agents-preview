@@ -1,12 +1,10 @@
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
 
 use crate::state::{AgentStatus, AppState};
-
-const SIDEBAR_WIDTH: u16 = 30;
 
 fn status_color(status: AgentStatus) -> Color {
     match status {
@@ -17,90 +15,20 @@ fn status_color(status: AgentStatus) -> Color {
     }
 }
 
-fn status_icon(status: AgentStatus) -> &'static str {
-    match status {
-        AgentStatus::Working => "●",
-        AgentStatus::Blocked => "▲",
-        AgentStatus::Idle => "○",
-        AgentStatus::Done => "✓",
-        AgentStatus::Unknown => "?",
-    }
-}
-
 pub fn draw(frame: &mut Frame, state: &AppState) {
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([Constraint::Min(1), Constraint::Length(1)])
         .split(frame.area());
 
-    let main_chunks = Layout::default()
-        .direction(Direction::Horizontal)
-        .constraints([Constraint::Length(SIDEBAR_WIDTH), Constraint::Min(1)])
-        .split(chunks[0]);
-
-    draw_sidebar(frame, state, main_chunks[0]);
-    draw_previews(frame, state, main_chunks[1]);
+    // No agent list here on purpose: herdr's own sidebar stays visible next to
+    // the popup and carries the selection, so the whole area goes to previews.
+    draw_previews(frame, state, chunks[0]);
     draw_footer(frame, chunks[1]);
 
     if state.show_help {
         draw_help(frame, frame.area());
     }
-}
-
-fn draw_sidebar(frame: &mut Frame, state: &AppState, area: Rect) {
-    let block = Block::default()
-        .title(" Agents ")
-        .borders(Borders::ALL)
-        .border_style(Style::default().fg(Color::DarkGray));
-
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
-
-    let mut lines = Vec::new();
-    for (i, agent) in state.agents.iter().enumerate() {
-        let selected = i == state.selected_index;
-        let color = status_color(agent.status);
-
-        let label = match &agent.git_branch {
-            Some(branch) => format!("{}/{}", agent.project_name, branch),
-            None => agent.project_name.clone(),
-        };
-
-        let icon = status_icon(agent.status);
-        let num = i + 1;
-        let prefix = if selected { ">" } else { " " };
-
-        let mut style = Style::default().fg(color);
-        if selected {
-            style = style.add_modifier(Modifier::BOLD);
-        }
-
-        lines.push(Line::from(vec![
-            Span::styled(format!("{prefix}{num}.{icon} "), style),
-            Span::styled(
-                truncate_str(&label, (inner.width as usize).saturating_sub(6)),
-                style,
-            ),
-        ]));
-
-        if let Some(title) = &agent.terminal_title_stripped {
-            let title_style = if selected {
-                Style::default()
-                    .fg(Color::White)
-                    .add_modifier(Modifier::DIM)
-            } else {
-                Style::default().fg(Color::DarkGray)
-            };
-            let truncated = truncate_str(title, (inner.width as usize).saturating_sub(4));
-            lines.push(Line::from(Span::styled(
-                format!("    {truncated}"),
-                title_style,
-            )));
-        }
-    }
-
-    let paragraph = Paragraph::new(lines);
-    frame.render_widget(paragraph, inner);
 }
 
 fn draw_previews(frame: &mut Frame, state: &AppState, area: Rect) {
@@ -222,7 +150,7 @@ fn draw_footer(frame: &mut Frame, area: Rect) {
         Span::styled("1-9", Style::default().fg(Color::Cyan)),
         Span::raw(":jump  "),
         Span::styled("Enter", Style::default().fg(Color::Cyan)),
-        Span::raw(":focus  "),
+        Span::raw(":close  "),
         Span::styled("^d/^u", Style::default().fg(Color::Cyan)),
         Span::raw(":scroll  "),
         Span::styled("?", Style::default().fg(Color::Cyan)),
@@ -251,7 +179,7 @@ fn draw_help(frame: &mut Frame, area: Rect) {
         Line::raw("  j / ↓       Next agent"),
         Line::raw("  k / ↑       Previous agent"),
         Line::raw("  1-9         Select by number"),
-        Line::raw("  Enter / s   Focus agent"),
+        Line::raw("  Enter / s   Close, keep selection"),
         Line::raw("  Ctrl+d      Scroll preview down"),
         Line::raw("  Ctrl+u      Scroll preview up"),
         Line::raw("  ?           Toggle this help"),
@@ -266,45 +194,106 @@ fn draw_help(frame: &mut Frame, area: Rect) {
     frame.render_widget(paragraph, popup_area);
 }
 
-fn truncate_str(s: &str, max_width: usize) -> String {
-    use unicode_width::UnicodeWidthChar;
-    let mut width = 0;
-    let mut result = String::new();
-    for ch in s.chars() {
-        let w = ch.width().unwrap_or(0);
-        if width + w > max_width {
-            result.push('…');
-            break;
-        }
-        result.push(ch);
-        width += w;
-    }
-    result
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::state::AgentEntry;
+
+    fn entry(name: &str) -> AgentEntry {
+        AgentEntry {
+            terminal_id: format!("term_{name}"),
+            pane_id: format!("w1:{name}"),
+            display_name: "claude".into(),
+            status: AgentStatus::Idle,
+            project_name: name.into(),
+            git_branch: None,
+            focused: false,
+            revision: 1,
+            terminal_title_stripped: None,
+            preview_content: String::new(),
+            preview_revision: 0,
+        }
+    }
+
+    /// Rendered screen as rows of single-cell strings, so slicing by column
+    /// never lands inside a multi-byte box-drawing character.
+    fn render(state: &AppState, width: u16, height: u16) -> Vec<Vec<String>> {
+        let backend = ratatui::backend::TestBackend::new(width, height);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        terminal.draw(|frame| draw(frame, state)).unwrap();
+        let buffer = terminal.backend().buffer().clone();
+        (0..height)
+            .map(|y| {
+                (0..width)
+                    .map(|x| buffer.cell((x, y)).map_or(" ", |c| c.symbol()).to_string())
+                    .collect()
+            })
+            .collect()
+    }
+
+    fn cols(row: &[String], range: std::ops::Range<usize>) -> String {
+        row[range].concat()
+    }
+
+    #[test]
+    fn draw_has_no_agent_list_sidebar() {
+        let mut state = AppState::new();
+        state.agents = vec![entry("alpha"), entry("beta")];
+
+        let rendered = render(&state, 80, 20);
+        let screen: String = rendered
+            .iter()
+            .map(|row| row.concat())
+            .collect::<Vec<_>>()
+            .join("\n");
+
+        assert!(
+            !screen.contains("Agents"),
+            "preview must not draw its own agent list:\n{screen}"
+        );
+    }
+
+    #[test]
+    fn draw_starts_selected_preview_at_left_edge() {
+        let mut state = AppState::new();
+        state.agents = vec![entry("alpha"), entry("beta")];
+
+        let rendered = render(&state, 80, 20);
+
+        // The selected agent's own border must own column 0, not a list column.
+        assert!(
+            cols(&rendered[0], 0..20).contains("alpha"),
+            "expected the selected preview title at the left edge, got: {}",
+            cols(&rendered[0], 0..20)
+        );
+    }
+
+    #[test]
+    fn draw_keeps_60_40_split_for_multiple_agents() {
+        let mut state = AppState::new();
+        state.agents = vec![entry("alpha"), entry("beta")];
+
+        let rendered = render(&state, 100, 20);
+
+        // 60/40 split across the full width: the sub column starts exactly at x=60.
+        assert_eq!(rendered[0][0], "┌", "selected preview must start at column 0");
+        assert_eq!(rendered[0][60], "┌", "sub column must start at column 60");
+        assert!(
+            cols(&rendered[0], 0..60).contains("alpha"),
+            "selected preview should occupy the left 60%: {}",
+            cols(&rendered[0], 0..60)
+        );
+        assert!(
+            cols(&rendered[0], 60..100).contains("beta"),
+            "other agents should occupy the right 40%: {}",
+            cols(&rendered[0], 60..100)
+        );
+    }
 
     #[test]
     fn status_colors_are_distinct() {
         assert_ne!(status_color(AgentStatus::Working), status_color(AgentStatus::Idle));
         assert_ne!(status_color(AgentStatus::Blocked), status_color(AgentStatus::Working));
-    }
-
-    #[test]
-    fn truncate_str_within_limit() {
-        assert_eq!(truncate_str("hello", 10), "hello");
-    }
-
-    #[test]
-    fn truncate_str_over_limit() {
-        assert_eq!(truncate_str("hello world", 5), "hello…");
-    }
-
-    #[test]
-    fn truncate_str_multibyte() {
-        assert_eq!(truncate_str("日本語テスト", 6), "日本語…");
     }
 
     #[test]

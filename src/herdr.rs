@@ -107,10 +107,13 @@ pub fn fetch_pane_content(herdr: &str, pane_id: &str) -> Option<String> {
     }
 }
 
-pub fn focus_agent(herdr: &str, terminal_id: &str) {
+/// Focus an agent by its pane id. `agent focus` resolves a pane id or an agent
+/// name, but not a terminal id, and the output is captured so the JSON reply
+/// never lands on our TUI screen.
+pub fn focus_agent(herdr: &str, pane_id: &str) {
     let _ = Command::new(herdr)
-        .args(["agent", "focus", terminal_id])
-        .status();
+        .args(["agent", "focus", pane_id])
+        .output();
 }
 
 pub fn git_branch(cwd: &str) -> Option<String> {
