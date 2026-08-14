@@ -28,8 +28,9 @@ pub struct AppState {
     pub agents: Vec<AgentEntry>,
     pub selected_index: usize,
     pub show_help: bool,
-    pub preview_scroll: u16,
-    pub scroll_pinned: bool,
+    /// How far back from the tail the selected preview is scrolled, in rows.
+    /// Zero means pinned to the live tail.
+    pub scroll_from_bottom: u16,
 }
 
 impl AppState {
@@ -38,8 +39,7 @@ impl AppState {
             agents: Vec::new(),
             selected_index: 0,
             show_help: false,
-            preview_scroll: 0,
-            scroll_pinned: false,
+            scroll_from_bottom: 0,
         }
     }
 
@@ -106,11 +106,37 @@ impl AppState {
         self.selected_agent().map(|a| a.pane_id.as_str())
     }
 
+    /// True while the selected preview is held away from the live tail, which
+    /// is when the full scrollback is worth fetching.
+    pub fn wants_scrollback(&self) -> bool {
+        self.scroll_from_bottom > 0
+    }
+
+    fn selected_content_rows(&self) -> u16 {
+        self.selected_agent()
+            .map_or(0, |a| u16::try_from(a.preview_content.lines().count()).unwrap_or(u16::MAX))
+    }
+
+    /// Scroll towards older output. Clamped to the content we actually hold, so
+    /// Ctrl-d always walks back in the same number of presses.
+    pub fn scroll_back(&mut self, amount: u16) {
+        let limit = self.selected_content_rows();
+        self.scroll_from_bottom = self.scroll_from_bottom.saturating_add(amount).min(limit);
+    }
+
+    /// Scroll towards the live tail.
+    pub fn scroll_forward(&mut self, amount: u16) {
+        self.scroll_from_bottom = self.scroll_from_bottom.saturating_sub(amount);
+    }
+
+    pub fn scroll_to_bottom(&mut self) {
+        self.scroll_from_bottom = 0;
+    }
+
     pub fn select_next(&mut self) {
         if !self.agents.is_empty() {
             self.selected_index = (self.selected_index + 1) % self.agents.len();
-            self.preview_scroll = 0;
-            self.scroll_pinned = false;
+            self.scroll_from_bottom = 0;
         }
     }
 
@@ -121,16 +147,14 @@ impl AppState {
             } else {
                 self.selected_index - 1
             };
-            self.preview_scroll = 0;
-            self.scroll_pinned = false;
+            self.scroll_from_bottom = 0;
         }
     }
 
     pub fn select_by_index(&mut self, n: usize) {
         if n < self.agents.len() {
             self.selected_index = n;
-            self.preview_scroll = 0;
-            self.scroll_pinned = false;
+            self.scroll_from_bottom = 0;
         }
     }
 
@@ -385,9 +409,88 @@ mod tests {
             ],
             &|_| None,
         );
-        state.preview_scroll = 10;
+        state.scroll_from_bottom = 10;
 
         state.select_next();
-        assert_eq!(state.preview_scroll, 0);
+        assert_eq!(state.scroll_from_bottom, 0);
+    }
+
+    fn state_with_content(rows: usize) -> AppState {
+        let mut state = AppState::new();
+        state.sync_agents(vec![make_info("a", AgentStatus::Idle)], &|_| None);
+        state.agents[0].preview_content = "line\n".repeat(rows);
+        state
+    }
+
+    #[test]
+    fn scroll_back_starts_from_the_bottom() {
+        let mut state = state_with_content(500);
+
+        // First press must step back from the tail, not jump to the top.
+        state.scroll_back(15);
+
+        assert_eq!(state.scroll_from_bottom, 15);
+    }
+
+    #[test]
+    fn scroll_back_accumulates() {
+        let mut state = state_with_content(500);
+
+        state.scroll_back(15);
+        state.scroll_back(15);
+
+        assert_eq!(state.scroll_from_bottom, 30);
+    }
+
+    #[test]
+    fn scroll_back_clamps_to_available_content() {
+        let mut state = state_with_content(40);
+
+        state.scroll_back(1000);
+
+        assert_eq!(state.scroll_from_bottom, 40);
+    }
+
+    #[test]
+    fn scroll_forward_returns_to_the_bottom() {
+        let mut state = state_with_content(500);
+        state.scroll_back(30);
+
+        state.scroll_forward(15);
+        assert_eq!(state.scroll_from_bottom, 15);
+
+        state.scroll_forward(100);
+        assert_eq!(state.scroll_from_bottom, 0);
+    }
+
+    #[test]
+    fn scroll_to_bottom_resets() {
+        let mut state = state_with_content(500);
+        state.scroll_back(90);
+
+        state.scroll_to_bottom();
+
+        assert_eq!(state.scroll_from_bottom, 0);
+    }
+
+    #[test]
+    fn scrolling_marks_scrollback_as_needed() {
+        let mut state = state_with_content(500);
+        assert!(!state.wants_scrollback());
+
+        state.scroll_back(15);
+        assert!(state.wants_scrollback());
+
+        state.scroll_to_bottom();
+        assert!(!state.wants_scrollback());
+    }
+
+    #[test]
+    fn scrolling_on_empty_state_does_not_panic() {
+        let mut state = AppState::new();
+        state.scroll_back(15);
+        state.scroll_forward(15);
+        state.scroll_to_bottom();
+        assert_eq!(state.scroll_from_bottom, 0);
     }
 }

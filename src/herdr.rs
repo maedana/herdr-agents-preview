@@ -95,9 +95,14 @@ pub fn fetch_agents(herdr: &str) -> Option<Vec<AgentInfo>> {
     parse_agent_list(&json).ok()
 }
 
-pub fn fetch_pane_content(herdr: &str, pane_id: &str) -> Option<String> {
+/// Read a pane's recent output. `lines` selects how far back to reach; herdr
+/// defaults to 80 rows, which is far less than its scrollback holds.
+pub fn fetch_pane_content(herdr: &str, pane_id: &str, lines: u32) -> Option<String> {
+    let lines = lines.to_string();
     let output = Command::new(herdr)
-        .args(["pane", "read", pane_id, "--format", "ansi", "--raw"])
+        .args([
+            "pane", "read", pane_id, "--lines", &lines, "--format", "ansi", "--raw",
+        ])
         .output()
         .ok()?;
     if output.status.success() {

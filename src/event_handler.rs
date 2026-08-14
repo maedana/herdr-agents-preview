@@ -46,19 +46,17 @@ pub fn handle_event(event: &Event, state: &mut AppState) -> Action {
         }
 
         (KeyCode::Char('d'), KeyModifiers::CONTROL) => {
-            state.preview_scroll = state.preview_scroll.saturating_add(15);
-            state.scroll_pinned = true;
+            state.scroll_forward(15);
             Action::Continue
         }
 
         (KeyCode::Char('u'), KeyModifiers::CONTROL) => {
-            state.preview_scroll = state.preview_scroll.saturating_sub(15);
-            state.scroll_pinned = true;
+            state.scroll_back(15);
             Action::Continue
         }
 
         (KeyCode::Char('G'), _) => {
-            state.scroll_pinned = false;
+            state.scroll_to_bottom();
             Action::Continue
         }
 
@@ -170,35 +168,49 @@ mod tests {
         assert!(!state.show_help);
     }
 
-    #[test]
-    fn ctrl_d_scrolls_down() {
+    fn state_with_scrollback(rows: usize) -> AppState {
         let mut state = state_with_agents(1);
+        state.agents[0].preview_content = "line\n".repeat(rows);
+        state
+    }
+
+    #[test]
+    fn ctrl_u_scrolls_back_from_the_tail() {
+        let mut state = state_with_scrollback(500);
+        handle_event(
+            &key_event(KeyCode::Char('u'), KeyModifiers::CONTROL),
+            &mut state,
+        );
+        assert_eq!(state.scroll_from_bottom, 15);
+    }
+
+    #[test]
+    fn ctrl_d_scrolls_towards_the_tail() {
+        let mut state = state_with_scrollback(500);
+        state.scroll_back(20);
         handle_event(
             &key_event(KeyCode::Char('d'), KeyModifiers::CONTROL),
             &mut state,
         );
-        assert_eq!(state.preview_scroll, 15);
+        assert_eq!(state.scroll_from_bottom, 5);
     }
 
     #[test]
-    fn ctrl_u_scrolls_up() {
-        let mut state = state_with_agents(1);
-        state.preview_scroll = 20;
+    fn ctrl_d_does_not_pass_the_tail() {
+        let mut state = state_with_scrollback(500);
         handle_event(
-            &key_event(KeyCode::Char('u'), KeyModifiers::CONTROL),
+            &key_event(KeyCode::Char('d'), KeyModifiers::CONTROL),
             &mut state,
         );
-        assert_eq!(state.preview_scroll, 5);
+        assert_eq!(state.scroll_from_bottom, 0);
     }
 
     #[test]
-    fn ctrl_u_does_not_underflow() {
-        let mut state = state_with_agents(1);
-        handle_event(
-            &key_event(KeyCode::Char('u'), KeyModifiers::CONTROL),
-            &mut state,
-        );
-        assert_eq!(state.preview_scroll, 0);
+    fn shift_g_returns_to_the_tail() {
+        let mut state = state_with_scrollback(500);
+        state.scroll_back(60);
+        handle_event(&key(KeyCode::Char('G')), &mut state);
+        assert_eq!(state.scroll_from_bottom, 0);
     }
 
     #[test]

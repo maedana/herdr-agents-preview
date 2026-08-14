@@ -46,14 +46,9 @@ fn draw_previews(frame: &mut Frame, state: &AppState, area: Rect) {
 
     for (i, agent) in state.agents.iter().enumerate() {
         let selected = i == state.selected_index;
-        draw_agent_preview(
-            frame,
-            agent,
-            areas[i],
-            selected,
-            state.preview_scroll,
-            state.scroll_pinned,
-        );
+        // Only the selected preview scrolls; the rest stay on the live tail.
+        let scroll_from_bottom = if selected { state.scroll_from_bottom } else { 0 };
+        draw_agent_preview(frame, agent, areas[i], selected, scroll_from_bottom);
     }
 }
 
@@ -94,8 +89,7 @@ fn draw_agent_preview(
     agent: &crate::state::AgentEntry,
     area: Rect,
     selected: bool,
-    scroll: u16,
-    scroll_pinned: bool,
+    scroll_from_bottom: u16,
 ) {
     let title = match &agent.git_branch {
         Some(branch) => format!(" {}/{} ", agent.project_name, branch),
@@ -123,12 +117,11 @@ fn draw_agent_preview(
 
     let text = ansi_to_tui::IntoText::into_text(&agent.preview_content);
     if let Ok(text) = text {
-        let content_height = text.lines.len() as u16;
-        let applied_scroll = if selected && scroll_pinned {
-            scroll
-        } else {
-            content_height.saturating_sub(inner_height)
-        };
+        let content_height = u16::try_from(text.lines.len()).unwrap_or(u16::MAX);
+        // Scroll offsets are measured from the top, but we track distance from
+        // the tail, so the tail position is the origin we walk back from.
+        let tail = content_height.saturating_sub(inner_height);
+        let applied_scroll = tail.saturating_sub(scroll_from_bottom);
         let paragraph = Paragraph::new(text)
             .block(block)
             .scroll((applied_scroll, 0));
@@ -177,8 +170,9 @@ fn draw_help(frame: &mut Frame, area: Rect) {
         Line::raw("  j / ↓       Next agent"),
         Line::raw("  k / ↑       Previous agent"),
         Line::raw("  1-9         Select by number"),
-        Line::raw("  Ctrl+d      Scroll preview down"),
-        Line::raw("  Ctrl+u      Scroll preview up"),
+        Line::raw("  Ctrl+u      Scroll back (loads scrollback)"),
+        Line::raw("  Ctrl+d      Scroll towards latest"),
+        Line::raw("  G           Jump back to latest"),
         Line::raw("  ?           Toggle this help"),
         Line::raw(""),
         Line::styled(

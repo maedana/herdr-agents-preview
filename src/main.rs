@@ -16,6 +16,15 @@ use state::AppState;
 
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
 
+/// Rows pulled for the live tiles. Small on purpose: every agent is re-read and
+/// re-parsed on every tick.
+const PREVIEW_LINES: u32 = 80;
+
+/// Rows pulled once when scrolling starts. This is as far back as we can go:
+/// herdr clamps reads to 1000 rows regardless of what we ask for, so a larger
+/// value would only misrepresent what we actually get.
+const SCROLLBACK_LINES: u32 = 1000;
+
 fn main() -> io::Result<()> {
     let herdr = herdr::herdr_bin();
 
@@ -44,6 +53,7 @@ fn run_loop(
     let own_pane_id = std::env::var("HERDR_PANE_ID").ok();
     let mut state = AppState::new();
     let mut followed_pane: Option<String> = None;
+    let mut scrollback_loaded = false;
     let mut last_sync = Instant::now()
         .checked_sub(Duration::from_secs(1))
         .unwrap();
@@ -57,6 +67,14 @@ fn run_loop(
                 state.sync_agents(agents, &|cwd| herdr::git_branch(cwd));
             }
 
+            // While scrolling, the selected preview holds the scrollback we
+            // fetched below; refreshing it would drop us back to 80 rows.
+            let frozen = if state.wants_scrollback() {
+                state.selected_pane_id().map(str::to_owned)
+            } else {
+                None
+            };
+
             let pane_ids: Vec<_> = state
                 .agents
                 .iter()
@@ -64,18 +82,34 @@ fn run_loop(
                 .collect();
 
             for pane_id in pane_ids {
-                if let Some(content) = herdr::fetch_pane_content(herdr, &pane_id) {
-                    if let Some(agent) = state
-                        .agents
-                        .iter_mut()
-                        .find(|a| a.pane_id == pane_id)
-                    {
-                        agent.preview_content = content;
-                    }
+                if frozen.as_deref() == Some(pane_id.as_str()) {
+                    continue;
+                }
+                if let Some(content) = herdr::fetch_pane_content(herdr, &pane_id, PREVIEW_LINES)
+                    && let Some(agent) = state.agents.iter_mut().find(|a| a.pane_id == pane_id)
+                {
+                    agent.preview_content = content;
                 }
             }
 
             last_sync = Instant::now();
+        }
+
+        // Pull the full scrollback once per scroll session, not per tick: it is
+        // an order of magnitude more text to fetch, parse and render.
+        if state.wants_scrollback() {
+            if !scrollback_loaded {
+                if let Some(pane_id) = state.selected_pane_id().map(str::to_owned)
+                    && let Some(content) =
+                        herdr::fetch_pane_content(herdr, &pane_id, SCROLLBACK_LINES)
+                    && let Some(agent) = state.agents.iter_mut().find(|a| a.pane_id == pane_id)
+                {
+                    agent.preview_content = content;
+                }
+                scrollback_loaded = true;
+            }
+        } else {
+            scrollback_loaded = false;
         }
 
         // Mirror the selection onto herdr's own sidebar: it is still visible
