@@ -46,6 +46,17 @@ fn main() -> io::Result<()> {
     result
 }
 
+/// Replace the selected agent's preview with as much scrollback as herdr will
+/// hand over.
+fn load_scrollback(herdr: &str, state: &mut AppState) {
+    if let Some(pane_id) = state.selected_pane_id().map(str::to_owned)
+        && let Some(content) = herdr::fetch_pane_content(herdr, &pane_id, SCROLLBACK_LINES)
+        && let Some(agent) = state.agents.iter_mut().find(|a| a.pane_id == pane_id)
+    {
+        agent.preview_content = content;
+    }
+}
+
 fn run_loop(
     terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
     herdr: &str,
@@ -99,13 +110,7 @@ fn run_loop(
         // an order of magnitude more text to fetch, parse and render.
         if state.wants_scrollback() {
             if !scrollback_loaded {
-                if let Some(pane_id) = state.selected_pane_id().map(str::to_owned)
-                    && let Some(content) =
-                        herdr::fetch_pane_content(herdr, &pane_id, SCROLLBACK_LINES)
-                    && let Some(agent) = state.agents.iter_mut().find(|a| a.pane_id == pane_id)
-                {
-                    agent.preview_content = content;
-                }
+                load_scrollback(herdr, &mut state);
                 scrollback_loaded = true;
             }
         } else {
@@ -128,6 +133,13 @@ fn run_loop(
             let ev = event::read()?;
             match event_handler::handle_event(&ev, &mut state) {
                 Action::Quit => break,
+                Action::JumpToOldest => {
+                    // Reach as far back as we can before jumping, otherwise the
+                    // jump would land on the oldest of just 80 live rows.
+                    load_scrollback(herdr, &mut state);
+                    scrollback_loaded = true;
+                    state.scroll_to_top();
+                }
                 Action::Continue => {}
             }
         }

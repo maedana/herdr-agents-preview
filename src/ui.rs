@@ -170,9 +170,10 @@ fn draw_help(frame: &mut Frame, area: Rect) {
         Line::raw("  j / ↓       Next agent"),
         Line::raw("  k / ↑       Previous agent"),
         Line::raw("  1-9         Select by number"),
-        Line::raw("  Ctrl+u      Scroll back (loads scrollback)"),
-        Line::raw("  Ctrl+d      Scroll towards latest"),
-        Line::raw("  G           Jump back to latest"),
+        Line::raw("  Ctrl+u      Scroll back"),
+        Line::raw("  Ctrl+d      Scroll forward"),
+        Line::raw("  gg          Jump to oldest"),
+        Line::raw("  G           Jump to latest"),
         Line::raw("  ?           Toggle this help"),
         Line::raw(""),
         Line::styled(

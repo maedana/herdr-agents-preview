@@ -31,6 +31,8 @@ pub struct AppState {
     /// How far back from the tail the selected preview is scrolled, in rows.
     /// Zero means pinned to the live tail.
     pub scroll_from_bottom: u16,
+    /// Set once `g` is pressed, waiting for the second `g` of `gg`.
+    pub pending_g: bool,
 }
 
 impl AppState {
@@ -40,6 +42,7 @@ impl AppState {
             selected_index: 0,
             show_help: false,
             scroll_from_bottom: 0,
+            pending_g: false,
         }
     }
 
@@ -131,6 +134,12 @@ impl AppState {
 
     pub fn scroll_to_bottom(&mut self) {
         self.scroll_from_bottom = 0;
+    }
+
+    /// Jump to the oldest row we hold. Callers that can fetch more should load
+    /// the scrollback first, since this clamps to the content in hand.
+    pub fn scroll_to_top(&mut self) {
+        self.scroll_from_bottom = self.selected_content_rows();
     }
 
     pub fn select_next(&mut self) {
@@ -460,6 +469,22 @@ mod tests {
         assert_eq!(state.scroll_from_bottom, 15);
 
         state.scroll_forward(100);
+        assert_eq!(state.scroll_from_bottom, 0);
+    }
+
+    #[test]
+    fn scroll_to_top_reaches_the_oldest_row() {
+        let mut state = state_with_content(500);
+
+        state.scroll_to_top();
+
+        assert_eq!(state.scroll_from_bottom, 500);
+    }
+
+    #[test]
+    fn scroll_to_top_on_empty_state_does_not_panic() {
+        let mut state = AppState::new();
+        state.scroll_to_top();
         assert_eq!(state.scroll_from_bottom, 0);
     }
 

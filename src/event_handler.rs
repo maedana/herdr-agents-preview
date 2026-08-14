@@ -5,6 +5,8 @@ use crate::state::AppState;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
     Quit,
+    /// `gg`: load whatever scrollback we can, then jump to its oldest row.
+    JumpToOldest,
     Continue,
 }
 
@@ -21,7 +23,20 @@ pub fn handle_event(event: &Event, state: &mut AppState) -> Action {
         return Action::Continue;
     }
 
+    // `gg` is the only multi-key sequence; any other key cancels a pending `g`
+    // and is then handled normally.
+    if std::mem::take(&mut state.pending_g)
+        && (*code, *modifiers) == (KeyCode::Char('g'), KeyModifiers::NONE)
+    {
+        return Action::JumpToOldest;
+    }
+
     match (*code, *modifiers) {
+        (KeyCode::Char('g'), KeyModifiers::NONE) => {
+            state.pending_g = true;
+            Action::Continue
+        }
+
         (KeyCode::Char('q'), KeyModifiers::NONE) | (KeyCode::Esc, _) => Action::Quit,
 
         (KeyCode::Char('j'), KeyModifiers::NONE) | (KeyCode::Down, _) => {
@@ -203,6 +218,43 @@ mod tests {
             &mut state,
         );
         assert_eq!(state.scroll_from_bottom, 0);
+    }
+
+    #[test]
+    fn gg_jumps_to_the_oldest_row() {
+        let mut state = state_with_scrollback(500);
+
+        // The first g only arms the sequence.
+        assert_eq!(
+            handle_event(&key(KeyCode::Char('g')), &mut state),
+            Action::Continue
+        );
+        assert_eq!(state.scroll_from_bottom, 0);
+
+        assert_eq!(
+            handle_event(&key(KeyCode::Char('g')), &mut state),
+            Action::JumpToOldest
+        );
+    }
+
+    #[test]
+    fn a_single_g_leaves_the_view_alone() {
+        let mut state = state_with_scrollback(500);
+        handle_event(&key(KeyCode::Char('g')), &mut state);
+        assert_eq!(state.scroll_from_bottom, 0);
+    }
+
+    #[test]
+    fn g_then_another_key_cancels_the_sequence() {
+        let mut state = state_with_scrollback(500);
+        handle_event(&key(KeyCode::Char('g')), &mut state);
+
+        // j must act as j, and a later g must not complete the old sequence.
+        handle_event(&key(KeyCode::Char('j')), &mut state);
+        assert_eq!(
+            handle_event(&key(KeyCode::Char('g')), &mut state),
+            Action::Continue
+        );
     }
 
     #[test]
